@@ -3,8 +3,9 @@
 #include <cstdio>
 #include <inaddr.h>
 #include <minwindef.h>
+#include <queue>
 #include <string>
-#include <unordered_map>
+#include <vector>
 #include <winnt.h>
 
 struct Client {
@@ -12,8 +13,7 @@ struct Client {
     std::string username;
 };
 
-int main() {
-
+void initializeWinsock() {
     // create WSAData struct and load the winsock DLL
     WSAData wsaData;
 
@@ -29,6 +29,10 @@ int main() {
         WSACleanup();
         exit(2);
     }
+}
+
+int main() {
+    initializeWinsock();
 
     // create a TCP socket (our listener socket)
     SOCKET listenerSocket = INVALID_SOCKET;
@@ -68,39 +72,82 @@ int main() {
 
     std::vector<Client> clients;
 
+    fd_set current_sockets, read_sockets, write_sockets;
+
+    FD_ZERO(&current_sockets);
+    FD_SET(listenerSocket, &current_sockets);
+
+    // listen for connections
+    int listenresuult = listen(listenerSocket, 1);
+
+    // if listening isnt successful, print an error and return.
+    if (listenresuult == SOCKET_ERROR) {
+        fprintf(stderr, "Listening failed.\n");
+        closesocket(listenerSocket);
+        WSACleanup();
+        exit(1);
+    }
+
     while (true) {
-        // listen for connections
-        int listenresuult = listen(listenerSocket, 1);
+        read_sockets = current_sockets;
 
-        // if listening isnt successful, print an error and return.
-        if (listenresuult == SOCKET_ERROR) {
-            fprintf(stderr, "Listening failed.\n");
+        if (select(0, &read_sockets, &write_sockets, NULL, NULL) < 0) {
+            fprintf(stderr, "Select error.\n");
             closesocket(listenerSocket);
             WSACleanup();
             exit(1);
         }
 
-        // if a connection is made, accept it
-        SOCKET resultSocket = accept(
-            listenerSocket,
-            NULL,
-            NULL
-        );
+        if (FD_ISSET(listenerSocket, &read_sockets)) {
+            // if a connection is made, accept it
+            SOCKET resultSocket = accept(
+                listenerSocket,
+                NULL,
+                NULL
+            );
 
-        // if the connection is invalid, exit with an error
-        if (resultSocket == INVALID_SOCKET) {
-            fprintf(stderr, "Accepting a connection failed.\n");
-            closesocket(listenerSocket);
-            WSACleanup();
-            exit(1);
+            // if the connection is invalid, exit with an error
+            if (resultSocket == INVALID_SOCKET) {
+                fprintf(stderr, "Accepting a connection failed.\n");
+                closesocket(listenerSocket);
+                WSACleanup();
+                exit(1);
+            }
+
+            clients.push_back({
+                .socket = resultSocket,
+                .username = ""
+            });
+
+            FD_SET(resultSocket, &current_sockets);
+
+            printf("New user connected.\n");
         }
 
-        clients.push_back({
-            .socket = resultSocket,
-            .username = ""
-        });
+        for (auto client = clients.begin(); client != clients.end();) {
+            if (FD_ISSET(client->socket, &read_sockets)) {
+                char buffer[512];
+                int result = recv(client->socket, buffer, sizeof(buffer), 0);
 
-        printf("New user connected.\n");
+                // if the connection was closed, remove the socket
+                if (result == 0) {
+                    FD_CLR(client->socket, &current_sockets);
+                    closesocket(client->socket);
+                    client = clients.erase(client);
+                }
+
+                // if there's a socket error, remove the socket
+                if (result == SOCKET_ERROR) {
+                    fprintf(stderr, "recv failed: %d\n", WSAGetLastError());
+                    FD_CLR(client->socket, &current_sockets);
+                    closesocket(client->socket);
+                    client = clients.erase(client);
+                }
+            }
+            else {
+                ++client;
+            }
+        }
     }
 
     closesocket(listenerSocket);
