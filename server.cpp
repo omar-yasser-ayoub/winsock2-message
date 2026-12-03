@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <inaddr.h>
 #include <minwindef.h>
-#include <queue>
 #include <stdio.h>
 #include <string>
 #include <vector>
@@ -14,43 +13,37 @@ struct Client {
     std::string username;
 };
 
-void initializeWinsock() {
+// Initializes winsock with the provided version
+void initializeWinsock(int lobyte, int hibyte) {
     // create WSAData struct and load the winsock DLL
     WSAData wsaData;
 
     // if the DLL wasn't found, return an error and exit.
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+    if (WSAStartup(MAKEWORD(lobyte, hibyte), &wsaData) != 0) {
         fprintf(stderr, "WSAStartup failed.\n");
         exit(1);
     }
 
-    // if our requested version (2.2) wasn't found, print an error and exit
-    if (LOBYTE(wsaData.wVersion) != 2 || HIBYTE(wsaData.wVersion) != 2) {
+    // if our requested version wasn't found, print an error and exit
+    if (LOBYTE(wsaData.wVersion) != lobyte || HIBYTE(wsaData.wVersion) != hibyte) {
         fprintf(stderr, "Version 2.2 of Winsock is not available.\n");
         WSACleanup();
         exit(2);
     }
 }
 
-int main() {
-    initializeWinsock();
-
+// Creates and binds a socket with a given port and ip
+SOCKET createSocket(unsigned short int port, PCSTR ip) {
     // create a TCP socket (our listener socket)
-    SOCKET listenerSocket = INVALID_SOCKET;
-    listenerSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET _socket = INVALID_SOCKET;
+    _socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
     // if the socket wasn't created, print an error and exit
-    if (listenerSocket == INVALID_SOCKET) {
+    if (_socket == INVALID_SOCKET) {
         fprintf(stderr, "Listener socket creation failed.\n");
         WSACleanup();
         exit(1);
     }
-
-    printf("Listener socket created successfully.\n");
-
-    // create our port, address and sockaddr_in to bind
-    unsigned short int port { 3000 };
-    PCSTR ip = "127.0.0.1";
 
     sockaddr_in sockaddress {
         .sin_family = AF_INET,
@@ -60,17 +53,25 @@ int main() {
     InetPtonA(AF_INET, ip, &sockaddress.sin_addr);
 
     // bind the sockaddr_in to the socket
-    int bindresult = bind(listenerSocket, reinterpret_cast<sockaddr*>(&sockaddress), sizeof(sockaddress));
+    int bindresult = bind(_socket, reinterpret_cast<sockaddr*>(&sockaddress), sizeof(sockaddress));
 
     // if binding wasnt successful, print and error and exit
     if (bindresult == SOCKET_ERROR){
         fprintf(stderr, "binding failed.\n");
-        closesocket(listenerSocket);
+        closesocket(_socket);
         WSACleanup();
         exit(1);
     }
-    printf("Socket bound. \n");
 
+    return _socket;
+}
+
+int main() {
+    initializeWinsock(2,2);
+
+    SOCKET listenerSocket = createSocket(3000, "127.0.0.1");
+
+    // create a vector of connected clients
     std::vector<Client> clients;
 
     fd_set current_sockets, read_sockets, write_sockets;
@@ -90,6 +91,7 @@ int main() {
         exit(1);
     }
 
+    // main loop polls on read and write sockets to check if there's any work to do/recieve
     while (true) {
         read_sockets = current_sockets;
 
