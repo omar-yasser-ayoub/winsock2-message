@@ -7,6 +7,10 @@
 #include <stdio.h>
 #include <string>
 #include <thread>
+#include <ws2ipdef.h>
+
+
+SOCKET g_clientSocket {};
 
 // Initializes winsock with the provided version
 void initializeWinsock(int lobyte, int hibyte) {
@@ -28,9 +32,40 @@ void initializeWinsock(int lobyte, int hibyte) {
     }
 }
 
-void connectToServer(SOCKET socket, unsigned short int port, PCSTR ip) {
-
+void connectToServer(unsigned short int port, PCSTR ip) {
     printf("Connecting to server %s with port %d... \n", ip, port);
+
+    // if there's already a connection open, just close it and reconnect
+    if (g_clientSocket != INVALID_SOCKET) {
+        // if we're already connected to that server, show a message and return
+        sockaddr_in address{};
+        int addrl = sizeof(address);
+        int getResult = getpeername(g_clientSocket, reinterpret_cast<sockaddr*>(&address), &addrl);
+
+        char currip[INET_ADDRSTRLEN];
+
+        InetNtopA(AF_INET, &address.sin_addr, currip, sizeof(currip));
+        unsigned short currport = ntohs(address.sin_port);
+
+        if (strcmp(currip, ip) == 0 && currport == port) {
+            printf("Already connected to this IP and port.\n");
+            return;
+        }
+
+        closesocket(g_clientSocket);
+        g_clientSocket = INVALID_SOCKET;
+    }
+
+    // create the client socket
+    SOCKET _socket = INVALID_SOCKET;
+    _socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+
+    // if the socket isn't created successfully, print an error and return
+    if (_socket == INVALID_SOCKET) {
+        fprintf(stderr, "Error creating socket. \n");
+        WSACleanup();
+        exit(1);
+    }
 
     // create the server address using the port and IP
     sockaddr_in serverAddress {
@@ -41,7 +76,7 @@ void connectToServer(SOCKET socket, unsigned short int port, PCSTR ip) {
     InetPtonA(AF_INET, ip, &serverAddress.sin_addr);
 
     // establish the connection to the server
-    int connectResult = connect(socket, reinterpret_cast<sockaddr*>(&serverAddress), sizeof(serverAddress));
+    int connectResult = connect(_socket, reinterpret_cast<sockaddr*>(&serverAddress), sizeof(serverAddress));
 
     // if the connection is unsuccessful, print an error and return
     if (connectResult == SOCKET_ERROR) {
@@ -50,6 +85,7 @@ void connectToServer(SOCKET socket, unsigned short int port, PCSTR ip) {
         exit(1);
     }
 
+    g_clientSocket = _socket;
     printf("Connection successful!\n");
 }
 
@@ -58,20 +94,9 @@ int main() {
     printf("Initializing winsock...\n");
     initializeWinsock(2, 2);
 
-    // create the client socket
-    SOCKET clientSocket = INVALID_SOCKET;
-    clientSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-
-    // if the socket isn't created successfully, print an error and return
-    if (clientSocket == INVALID_SOCKET) {
-        fprintf(stderr, "Error creating socket. \n");
-        WSACleanup();
-        exit(1);
-    }
-
     printf("Client launched successfully. \n");
 
-    std::thread inputThread([clientSocket]() {
+    std::thread inputThread([]() {
         std::string command;
         while (true) {
             std::getline(std::cin, command);
@@ -88,13 +113,21 @@ int main() {
                 stream >> arg1 >> arg2;
 
                 if (command == "/connect") {
-                    auto port = static_cast<unsigned short>(std::stoi(arg2));
-                    if (port < 0 || port > 65535) {
+                    int tempport = std::stoi(arg2);
+                    if (tempport < 0 || tempport > 65535) {
                         printf("Ports must be between 0 and 65535. \n");
                         continue;
                     }
-                    connectToServer(clientSocket, port, arg1.c_str());
+                    unsigned short port = static_cast<unsigned short>(tempport);
 
+                    connectToServer(port, arg1.c_str());
+
+                    continue;
+                }
+                if (command == "/disconnect") {
+                    closesocket(g_clientSocket);
+                    g_clientSocket = INVALID_SOCKET;
+                    printf("Disconnected from server. \n");
                     continue;
                 }
                 if (command == "/register") {
