@@ -1,22 +1,56 @@
 #include <WinSock2.h>
 #include <WS2tcpip.h>
 #include <cstdio>
+#include <iostream>
 #include <minwindef.h>
+#include <sstream>
+#include <string>
+#include <thread>
 
-int main() {
+// Initializes winsock with the provided version
+void initializeWinsock(int lobyte, int hibyte) {
 
+    // create WSAData struct and load the winsock DLL
     WSAData wsaData;
 
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+    // if the DLL wasn't found, return an error and exit.
+    if (WSAStartup(MAKEWORD(lobyte, hibyte), &wsaData) != 0) {
         fprintf(stderr, "WSAStartup failed.\n");
         exit(1);
     }
 
-    if (LOBYTE(wsaData.wVersion) != 2 || HIBYTE(wsaData.wVersion) != 2) {
+    // if our requested version wasn't found, print an error and exit
+    if (LOBYTE(wsaData.wVersion) != lobyte || HIBYTE(wsaData.wVersion) != hibyte) {
         fprintf(stderr, "Version 2.2 of Winsock is not available.\n");
         WSACleanup();
         exit(2);
     }
+}
+
+void connectToServer(SOCKET socket, unsigned short int port, PCSTR ip) {
+    // create the server address using the port and IP
+    sockaddr_in serverAddress {
+        .sin_family = AF_INET,
+        .sin_port = htons(port),
+    };
+
+    InetPtonA(AF_INET, ip, &serverAddress.sin_addr);
+
+    // establish the connection to the server
+    int connectResult = connect(socket, reinterpret_cast<sockaddr*>(&serverAddress), sizeof(serverAddress));
+
+    // if the connection is unsuccessful, print an error and return
+    if (connectResult == SOCKET_ERROR) {
+        fprintf(stderr, "Connection to server failed. \n");
+        WSACleanup();
+        exit(1);
+    }
+}
+
+
+int main() {
+    printf("Initializing winsock...\n");
+    initializeWinsock(2, 2);
 
     // create the client socket
     SOCKET clientSocket = INVALID_SOCKET;
@@ -29,45 +63,32 @@ int main() {
         exit(1);
     }
 
-    printf("Socket created successfully.\n");
+    printf("Client launched successfully. \n");
 
-    // server port and ip and address
-    unsigned short int port { 3000 };
-    PCSTR ip = "127.0.0.1";
+    std::thread inputThread([clientSocket]() {
+        std::string command;
+        while (true) {
+            std::getline(std::cin, command);
 
-    sockaddr_in serverAddress {
-        .sin_family = AF_INET,
-        .sin_port = htons(port),
-    };
+            std::istringstream stream(command);
 
-    InetPtonA(AF_INET, ip, &serverAddress.sin_addr);
+            std::string command;
+            std::string arg1;
+            std::string arg2;
 
-    while (true) {
-        // establish the connection to the server
-        int connectResult = connect(clientSocket, reinterpret_cast<sockaddr*>(&serverAddress), sizeof(serverAddress));
+            stream >> command >> arg1 >> arg2;
 
-        // if the connection is unsuccessful, print an error and return
-        if (connectResult == SOCKET_ERROR) {
-            fprintf(stderr, "Connection to server failed. \n");
-            WSACleanup();
-            exit(1);
+            if (command == "connect") {
+                auto port = static_cast<unsigned short>(std::stoi(arg2));
+                if (port < 0 || port > 65535) {
+                    printf("Ports must be between 0 and 65535. \n");
+                    continue;
+                }
+                connectToServer(clientSocket, port, arg1.c_str());
+            }
         }
+    });
 
-        printf("Connected successfully. \n");
-
-        char buffer[512];
-
-        int receiveResult = recv(clientSocket, buffer, sizeof(buffer), 0);
-
-        if (receiveResult > 0) {
-            printf("Received: %.*s\n", receiveResult, buffer);
-        } else if (receiveResult == 0) {
-            printf("Server closed the connection.\n");
-        } else {
-            fprintf(stderr, "recv failed: %d\n", WSAGetLastError());
-        }
-
-        WSACleanup();
-    }
-
+    inputThread.join();
+    WSACleanup();
 }

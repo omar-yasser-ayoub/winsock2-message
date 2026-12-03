@@ -3,14 +3,22 @@
 #include <cstdio>
 #include <inaddr.h>
 #include <minwindef.h>
+#include <queue>
 #include <stdio.h>
 #include <string>
 #include <vector>
 #include <winnt.h>
 
+struct Message {
+    std::string sender;
+    std::string recepient;
+    std::string message;
+};
+
 struct Client {
     SOCKET socket;
     std::string username;
+    std::queue<Message> writeQueue;
 };
 
 // Initializes winsock with the provided version
