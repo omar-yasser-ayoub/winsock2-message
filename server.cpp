@@ -4,6 +4,7 @@
 #include <inaddr.h>
 #include <minwindef.h>
 #include <queue>
+#include <stdio.h>
 #include <string>
 #include <vector>
 #include <winnt.h>
@@ -75,6 +76,7 @@ int main() {
     fd_set current_sockets, read_sockets, write_sockets;
 
     FD_ZERO(&current_sockets);
+    FD_ZERO(&write_sockets);
     FD_SET(listenerSocket, &current_sockets);
 
     // listen for connections
@@ -119,30 +121,39 @@ int main() {
                 .username = ""
             });
 
+            // add it to the read set
             FD_SET(resultSocket, &current_sockets);
 
             printf("New user connected.\n");
         }
 
         for (auto client = clients.begin(); client != clients.end();) {
+
+            bool removeClient = false;
+
             if (FD_ISSET(client->socket, &read_sockets)) {
                 char buffer[512];
                 int result = recv(client->socket, buffer, sizeof(buffer), 0);
 
                 // if the connection was closed, remove the socket
                 if (result == 0) {
-                    FD_CLR(client->socket, &current_sockets);
-                    closesocket(client->socket);
-                    client = clients.erase(client);
+                    printf("Connection with client closed.\n");
+                    removeClient = true;
                 }
-
                 // if there's a socket error, remove the socket
                 if (result == SOCKET_ERROR) {
                     fprintf(stderr, "recv failed: %d\n", WSAGetLastError());
-                    FD_CLR(client->socket, &current_sockets);
-                    closesocket(client->socket);
-                    client = clients.erase(client);
+                    removeClient = true;
                 }
+            }
+            if (FD_ISSET(client->socket, &write_sockets)) {
+                //do whatever write thing we want to do here.
+            }
+
+            if (removeClient) {
+                FD_CLR(client->socket, &current_sockets);
+                closesocket(client->socket);
+                client = clients.erase(client);
             }
             else {
                 ++client;
