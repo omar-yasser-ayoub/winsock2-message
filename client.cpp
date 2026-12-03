@@ -4,6 +4,7 @@
 #include <iostream>
 #include <minwindef.h>
 #include <sstream>
+#include <stdio.h>
 #include <string>
 #include <thread>
 
@@ -28,6 +29,9 @@ void initializeWinsock(int lobyte, int hibyte) {
 }
 
 void connectToServer(SOCKET socket, unsigned short int port, PCSTR ip) {
+
+    printf("Connecting to server %s with port %d... \n", ip, port);
+
     // create the server address using the port and IP
     sockaddr_in serverAddress {
         .sin_family = AF_INET,
@@ -45,6 +49,8 @@ void connectToServer(SOCKET socket, unsigned short int port, PCSTR ip) {
         WSACleanup();
         exit(1);
     }
+
+    printf("Connection successful!\n");
 }
 
 
@@ -73,18 +79,34 @@ int main() {
             std::istringstream stream(command);
 
             std::string command;
-            std::string arg1;
-            std::string arg2;
+            stream >> command;
+            // if it starts with a /, its a command!
+            if (command[0] == '/') {
+                std::string arg1;
+                std::string arg2;
 
-            stream >> command >> arg1 >> arg2;
+                stream >> arg1 >> arg2;
 
-            if (command == "connect") {
-                auto port = static_cast<unsigned short>(std::stoi(arg2));
-                if (port < 0 || port > 65535) {
-                    printf("Ports must be between 0 and 65535. \n");
+                if (command == "/connect") {
+                    auto port = static_cast<unsigned short>(std::stoi(arg2));
+                    if (port < 0 || port > 65535) {
+                        printf("Ports must be between 0 and 65535. \n");
+                        continue;
+                    }
+                    connectToServer(clientSocket, port, arg1.c_str());
+
                     continue;
                 }
-                connectToServer(clientSocket, port, arg1.c_str());
+                if (command == "/register") {
+                    // do something with arg1
+                }
+                else {
+                    printf("Unknown command, type /help to get a list of commands. \n");
+                }
+            }
+            //else, its just a message
+            else {
+                // do the message sending
             }
         }
     });
