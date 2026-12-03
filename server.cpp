@@ -4,9 +4,16 @@
 #include <inaddr.h>
 #include <minwindef.h>
 #include <string>
+#include <unordered_map>
 #include <winnt.h>
 
+struct Client {
+    SOCKET socket;
+    std::string username;
+};
+
 int main() {
+
     // create WSAData struct and load the winsock DLL
     WSAData wsaData;
 
@@ -23,17 +30,18 @@ int main() {
         exit(2);
     }
 
-    // create a TCP socket
-    SOCKET serverSocket = INVALID_SOCKET;
-    serverSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    // create a TCP socket (our listener socket)
+    SOCKET listenerSocket = INVALID_SOCKET;
+    listenerSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
     // if the socket wasn't created, print an error and exit
-    if (serverSocket == INVALID_SOCKET) {
-        fprintf(stderr, "Socket creation failed.\n");
+    if (listenerSocket == INVALID_SOCKET) {
+        fprintf(stderr, "Listener socket creation failed.\n");
         WSACleanup();
         exit(1);
     }
-    printf("Socket created successfully.\n");
+
+    printf("Listener socket created successfully.\n");
 
     // create our port, address and sockaddr_in to bind
     unsigned short int port { 3000 };
@@ -43,37 +51,38 @@ int main() {
         .sin_family = AF_INET,
         .sin_port = htons(port),
     };
+
     InetPtonA(AF_INET, ip, &sockaddress.sin_addr);
 
     // bind the sockaddr_in to the socket
-    int bindresult = bind(serverSocket, reinterpret_cast<sockaddr*>(&sockaddress), sizeof(sockaddress));
+    int bindresult = bind(listenerSocket, reinterpret_cast<sockaddr*>(&sockaddress), sizeof(sockaddress));
 
     // if binding wasnt successful, print and error and exit
     if (bindresult == SOCKET_ERROR){
         fprintf(stderr, "binding failed.\n");
-        closesocket(serverSocket);
+        closesocket(listenerSocket);
         WSACleanup();
         exit(1);
     }
-    printf("Socket binded. \n");
+    printf("Socket bound. \n");
 
-    // listen for connections
-    int listenresuult = listen(serverSocket, 1);
-
-    // if listening isnt successful, print an error and return.
-    if (listenresuult == SOCKET_ERROR) {
-        fprintf(stderr, "Listening failed.\n");
-        closesocket(serverSocket);
-        WSACleanup();
-        exit(1);
-    }
-
-    printf("Listening for connections... \n");
+    std::vector<Client> clients;
 
     while (true) {
+        // listen for connections
+        int listenresuult = listen(listenerSocket, 1);
+
+        // if listening isnt successful, print an error and return.
+        if (listenresuult == SOCKET_ERROR) {
+            fprintf(stderr, "Listening failed.\n");
+            closesocket(listenerSocket);
+            WSACleanup();
+            exit(1);
+        }
+
         // if a connection is made, accept it
         SOCKET resultSocket = accept(
-            serverSocket,
+            listenerSocket,
             NULL,
             NULL
         );
@@ -81,27 +90,19 @@ int main() {
         // if the connection is invalid, exit with an error
         if (resultSocket == INVALID_SOCKET) {
             fprintf(stderr, "Accepting a connection failed.\n");
-            closesocket(serverSocket);
+            closesocket(listenerSocket);
             WSACleanup();
             exit(1);
         }
 
-        printf("Connection accepted.\n");
+        clients.push_back({
+            .socket = resultSocket,
+            .username = ""
+        });
 
-        //send a test packet!
-        char message[] = "test";
-
-        int sendResult = send(resultSocket, message, sizeof(message) - 1, 0);
-
-        if (sendResult == SOCKET_ERROR) {
-            fprintf(stderr, "error sending message.\n");
-            exit(1);
-        }
-        printf("Message sent.\n");
-
-        closesocket(resultSocket);
+        printf("New user connected.\n");
     }
 
-    closesocket(serverSocket);
+    closesocket(listenerSocket);
     WSACleanup();
 }
