@@ -1,4 +1,4 @@
-# TCP/UDP Server
+# TCP Messaging Server/Client
 
 This small project was meant to be an experimentation while learning sockets through Winsock2.
 
