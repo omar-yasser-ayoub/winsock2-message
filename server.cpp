@@ -19,6 +19,7 @@ struct Client {
     SOCKET socket;
     std::string username;
     std::queue<Message> writeQueue;
+    std::string readBuffer;
 };
 
 // Initializes winsock with the provided version
@@ -142,7 +143,7 @@ int main() {
             bool removeClient = false;
 
             if (FD_ISSET(client->socket, &read_sockets)) {
-                char buffer[512];
+                char buffer[4096];
                 int result = recv(client->socket, buffer, sizeof(buffer), 0);
 
                 // if the connection was closed, remove the socket
@@ -155,7 +156,13 @@ int main() {
                     fprintf(stderr, "recv failed: %d\n", WSAGetLastError());
                     removeClient = true;
                 }
+                else {
+                    client->readBuffer.append(buffer,result);
+
+                    printf("Current Message: %s",client->readBuffer.c_str());
+                }
             }
+
             if (FD_ISSET(client->socket, &write_sockets)) {
                 //do whatever write thing we want to do here.
             }
