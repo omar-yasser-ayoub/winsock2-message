@@ -218,7 +218,7 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
         }
 
         target->writeQueue.push({
-            "MSG",
+            "PRIV",
             sender.username,
             recipient,
             text

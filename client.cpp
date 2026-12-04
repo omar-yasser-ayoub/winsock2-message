@@ -161,7 +161,7 @@ void handleServerMessage(const std::string& line) {
 
     std::string type = line.substr(0, firstDelimit);
 
-    if (type == "MSG") {
+    if (type == "MSG" || type == "PRIV") {
         size_t secondDelimit = line.find('|', firstDelimit + 1);
 
         if (secondDelimit == std::string::npos) {
@@ -173,7 +173,13 @@ void handleServerMessage(const std::string& line) {
             line.substr(firstDelimit + 1, secondDelimit - firstDelimit - 1);
         std::string text = line.substr(secondDelimit + 1);
 
-        printf("%s: %s\n", sender.c_str(), text.c_str());
+        if (type == "PRIV") {
+            printf("[Private] %s: %s\n", sender.c_str(), text.c_str());
+        }
+        else {
+            printf("%s: %s\n", sender.c_str(), text.c_str());
+        }
+
         return;
     }
 
