@@ -151,6 +151,52 @@ bool registerClient(SOCKET s, const std::string& username) {
     return true;
 }
 
+void handleServerMessage(const std::string& line) {
+    size_t firstDelimit = line.find('|');
+
+    if (firstDelimit == std::string::npos) {
+        printf("Server: %s\n", line.c_str());
+        return;
+    }
+
+    std::string type = line.substr(0, firstDelimit);
+
+    if (type == "MSG") {
+        size_t secondDelimit = line.find('|', firstDelimit + 1);
+
+        if (secondDelimit == std::string::npos) {
+            printf("Malformed server message.\n");
+            return;
+        }
+
+        std::string sender =
+            line.substr(firstDelimit + 1, secondDelimit - firstDelimit - 1);
+        std::string text = line.substr(secondDelimit + 1);
+
+        printf("%s: %s\n", sender.c_str(), text.c_str());
+        return;
+    }
+
+    if (type == "ERR" || type == "OK") {
+        size_t secondDelimit = line.find('|', firstDelimit + 1);
+
+        std::string text = secondDelimit == std::string::npos
+            ? line.substr(firstDelimit + 1)
+            : line.substr(secondDelimit + 1);
+
+        if (type == "ERR") {
+            printf("Server error: %s\n", text.c_str());
+        }
+        else {
+            printf("Server: %s\n", text.c_str());
+        }
+
+        return;
+    }
+
+    printf("Server: %s\n", line.c_str());
+}
+
 
 int main() {
     printf("Initializing winsock...\n");
@@ -303,7 +349,7 @@ int main() {
             std::string line = inbox.substr(0, newline);
             inbox.erase(0, newline + 1);
 
-            printf("Server: %s\n", line.c_str());
+            handleServerMessage(line);
         }
     }
     inputThread.join();

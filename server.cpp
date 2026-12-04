@@ -8,8 +8,10 @@
 #include <string>
 #include <vector>
 #include <winnt.h>
+#include <algorithm>
 
 struct Message {
+    std::string type;
     std::string sender;
     std::string recepient;
     std::string message;
@@ -21,6 +23,10 @@ struct Client {
     std::queue<Message> writeQueue;
     std::string readBuffer;
 };
+
+void queueError(Client& client, const std::string& message) {
+    client.writeQueue.push({"ERR", "server", client.username, message});
+}
 
 // Initializes winsock with the provided version
 void initializeWinsock(int lobyte, int hibyte) {
@@ -75,6 +81,137 @@ SOCKET createSocket(unsigned short int port, PCSTR ip) {
     return _socket;
 }
 
+//sends a message through a socket
+bool sendAll(SOCKET s, const char * data, int length) {
+    int total = 0;
+
+    while (total < length) {
+        int sendResult = send(s, data + total, length - total, 0);
+
+        if (sendResult == SOCKET_ERROR || sendResult == 0) {
+            fprintf(stderr, "Error while sending message. \n");
+            return false;
+        }
+
+        total += sendResult;
+    }
+
+    return true;
+}
+
+// function to parse incoming packets from users/clients.
+void handlePacket(Client& sender, const std::string& line, std::vector<Client>& clients) {
+    size_t firstDelimit = line.find('|');
+
+    // find the first delimiter to get the message type, if not found then packet issue
+    if (firstDelimit == std::string::npos) {
+        printf("Malformed packet from client %s.\n", sender.username.c_str());
+        return;
+    }
+
+    // extract the type
+    std::string type = line.substr(0, firstDelimit);
+
+    if (type == "REG") {
+
+        // get the username
+        std::string username = line.substr(firstDelimit + 1);
+
+        // check that it isnt null
+        if (username.empty() || username.find('|') != std::string::npos) {
+            printf("Invalid username.\n");
+            return;
+        }
+
+        // check if username already exists
+        for (const Client& c : clients) {
+            if (c.username == username) {
+                printf("Username already taken.\n");
+                return;
+            }
+        }
+
+        // assign the username to the user
+        sender.username = username;
+        printf("%s registered.\n", username.c_str());
+        return;
+    }
+
+    if (type == "MSG") {
+
+        // get the next delimiter
+        size_t secondDelimit = line.find('|', firstDelimit + 1);
+
+        // if none, its a malformed packet
+        if (secondDelimit == std::string::npos) {
+            printf("Malformed MSG packet.\n");
+            return;
+        }
+
+        // get the recipient and message
+        std::string recipient = line.substr(firstDelimit + 1, secondDelimit - firstDelimit - 1);
+
+        std::string text = line.substr(secondDelimit + 1);
+
+        // if no username, cant send a message because we don't know who its from
+        if (sender.username.empty()) {
+            printf("Client tried to message before registering.\n");
+
+            queueError(sender, "You must register before sending messages.");
+            return;
+        }
+
+        // if no recepient or text
+        if (recipient.empty() || text.empty()) {
+            // theoretically this shouldn't occur as an issue from client side, so only gate against it on server side?
+
+            printf("Empty recipient or text.\n");
+            return;
+        }
+
+        //sending globally, so push to all clients write queue
+        if (recipient == "-1") {
+            for (Client& client : clients) {
+                client.writeQueue.push({
+                    "MSG",
+                    sender.username,
+                    client.username,
+                    text
+                });
+            }
+            return;
+        }
+
+        // find the actual person otherwise
+        auto target = std::find_if(
+            clients.begin(),
+            clients.end(),
+            [&](const Client& client) {
+                return client.username == recipient;
+            }
+        );
+
+        // if no one was found, recepient not found.
+        if (target == clients.end()) {
+            printf("Recipient not found: %s\n", recipient.c_str());
+
+            queueError(sender, "Recipient not found: " + recipient);
+            return;
+        }
+
+        target->writeQueue.push({
+            "MSG",
+            sender.username,
+            recipient,
+            text
+        });
+
+        return;
+    }
+
+    printf("Unknown packet type: %s\n", type.c_str());
+}
+
 int main() {
     initializeWinsock(2,2);
 
@@ -102,6 +239,14 @@ int main() {
 
     // main loop polls on read and write sockets to check if there's any work to do/recieve
     while (true) {
+        FD_ZERO(&write_sockets);
+
+        for (auto& client : clients) {
+            if (!client.writeQueue.empty()) {
+                FD_SET(client.socket, &write_sockets);
+            }
+        }
+
         read_sockets = current_sockets;
 
         if (select(0, &read_sockets, &write_sockets, NULL, NULL) < 0) {
@@ -157,14 +302,35 @@ int main() {
                     removeClient = true;
                 }
                 else {
-                    client->readBuffer.append(buffer,result);
+                    client->readBuffer.append(buffer, result);
 
-                    printf("Current Message: %s",client->readBuffer.c_str());
+                    size_t newline;
+                    while ((newline = client->readBuffer.find('\n')) != std::string::npos) {
+                        std::string line = client->readBuffer.substr(0, newline);
+                        client->readBuffer.erase(0, newline + 1);
+
+                        if (!line.empty()) {
+                            handlePacket(*client, line, clients);
+                        }
+                    }
                 }
             }
 
-            if (FD_ISSET(client->socket, &write_sockets)) {
-                //do whatever write thing we want to do here.
+            if (!removeClient && FD_ISSET(client->socket, &write_sockets)) {
+                if (!client->writeQueue.empty()) {
+                    Message msg = client->writeQueue.front();
+
+                    std::string packet =
+                        msg.type + "|" + msg.sender + "|" + msg.message + "\n";
+
+                    if (sendAll(client->socket, packet.data(),
+                                static_cast<int>(packet.size()))) {
+                        client->writeQueue.pop();
+                    }
+                    else {
+                        removeClient = true;
+                    }
+                }
             }
 
             if (removeClient) {
