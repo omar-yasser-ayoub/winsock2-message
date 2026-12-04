@@ -28,6 +28,10 @@ void queueError(Client& client, const std::string& message) {
     client.writeQueue.push({"ERR", "server", client.username, message});
 }
 
+void queueInfo(Client& client, const std::string& message) {
+    client.writeQueue.push({"OK", "server", client.username, message});
+}
+
 // Initializes winsock with the provided version
 void initializeWinsock(int lobyte, int hibyte) {
     // create WSAData struct and load the winsock DLL
@@ -65,7 +69,12 @@ SOCKET createSocket(unsigned short int port, PCSTR ip) {
         .sin_port = htons(port),
     };
 
-    InetPtonA(AF_INET, ip, &sockaddress.sin_addr);
+    if (InetPtonA(AF_INET, ip, &sockaddress.sin_addr) != 1) {
+        fprintf(stderr, "Invalid bind IP address: %s\n", ip);
+        closesocket(_socket);
+        WSACleanup();
+        exit(1);
+    }
 
     // bind the sockaddr_in to the socket
     int bindresult = bind(_socket, reinterpret_cast<sockaddr*>(&sockaddress), sizeof(sockaddress));
@@ -120,6 +129,12 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
         // check that it isnt null
         if (username.empty() || username.find('|') != std::string::npos) {
             printf("Invalid username.\n");
+            queueError(sender, "Invalid username. It cannot be empty or contain '|'.");
+            return;
+        }
+
+        if (!sender.username.empty()) {
+            queueError(sender, "You are already registered as " + sender.username + ".");
             return;
         }
 
@@ -127,6 +142,7 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
         for (const Client& c : clients) {
             if (c.username == username) {
                 printf("Username already taken.\n");
+                queueError(sender, "Username '" + username + "' is already taken.");
                 return;
             }
         }
@@ -134,6 +150,7 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
         // assign the username to the user
         sender.username = username;
         printf("%s registered.\n", username.c_str());
+        queueInfo(sender, "Registration successful. Welcome, " + username + "!");
         return;
     }
 
@@ -166,6 +183,7 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
             // theoretically this shouldn't occur as an issue from client side, so only gate against it on server side?
 
             printf("Empty recipient or text.\n");
+            queueError(sender, "Recipient and message cannot be empty.");
             return;
         }
 
@@ -212,10 +230,46 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
     printf("Unknown packet type: %s\n", type.c_str());
 }
 
-int main() {
+int main(int argc, char* argv[]) {
+
+    //default port to localhost:3000
+
+    unsigned short port = 3000;
+    std::string ip = "127.0.0.1";
+
+    if (argc > 3) {
+        fprintf(stderr, "Usage: %s [port] [bind-ip]\n", argv[0]);
+        fprintf(stderr, "Example: %s 3000 127.0.0.1\n", argv[0]);
+        return 1;
+    }
+
+    if (argc >= 2) {
+        std::string portText = argv[1];
+        size_t consumed = 0;
+
+        try {
+            int parsedPort = std::stoi(portText, &consumed);
+
+            if (consumed != portText.size() || parsedPort < 0 || parsedPort > 65535) {
+                fprintf(stderr, "Port must be a number between 0 and 65535.\n");
+                return 1;
+            }
+
+            port = static_cast<unsigned short>(parsedPort);
+        }
+        catch (...) {
+            fprintf(stderr, "Port must be a number between 0 and 65535.\n");
+            return 1;
+        }
+    }
+
+    if (argc >= 3) {
+        ip = argv[2];
+    }
+
     initializeWinsock(2,2);
 
-    SOCKET listenerSocket = createSocket(3000, "127.0.0.1");
+    SOCKET listenerSocket = createSocket(port, ip.c_str());
 
     // create a vector of connected clients
     std::vector<Client> clients;
@@ -236,6 +290,8 @@ int main() {
         WSACleanup();
         exit(1);
     }
+
+    printf("Server listening on %s:%d\n", ip.c_str(), static_cast<int>(port));
 
     // main loop polls on read and write sockets to check if there's any work to do/recieve
     while (true) {
@@ -276,6 +332,9 @@ int main() {
                 .socket = resultSocket,
                 .username = ""
             });
+
+            queueInfo(clients.back(),
+                "Welcome to the chat! Use /register <username> to pick a username.");
 
             // add it to the read set
             FD_SET(resultSocket, &current_sockets);
