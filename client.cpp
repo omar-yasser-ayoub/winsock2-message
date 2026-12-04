@@ -325,6 +325,17 @@ int main() {
                     printf("Failed to send message.\n");
                 }
             }
+            else if (command == "/help") {
+                printf(
+                    "Available commands:\n"
+                    "  /connect <ip> <port>       Connect to a server\n"
+                    "  /disconnect                Disconnect from the current server\n"
+                    "  /register <username>       Pick a username (once per connection)\n"
+                    "  /msg <username> <message>  Send a private message\n"
+                    "  /help                      Show this help\n"
+                    "  <message>                  Send a global message to everyone\n"
+                );
+            }
             else {
                 printf("Unknown command, type /help to get a list of commands. \n");
             }
