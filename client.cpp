@@ -279,6 +279,33 @@ int main() {
         }
     });
 
+    char recvBuffer[4096];
+    std::string inbox;
+
+    while (true) {
+        if (g_clientSocket == INVALID_SOCKET) {
+            continue;
+        }
+
+        int received = recv(g_clientSocket, recvBuffer, sizeof(recvBuffer), 0);
+
+        if (received <= 0) {
+            printf("Disconnected from server.\n");
+            closesocket(g_clientSocket);
+            g_clientSocket = INVALID_SOCKET;
+            continue;
+        }
+
+        inbox.append(recvBuffer, received);
+
+        size_t newline;
+        while ((newline = inbox.find('\n')) != std::string::npos) {
+            std::string line = inbox.substr(0, newline);
+            inbox.erase(0, newline + 1);
+
+            printf("Server: %s\n", line.c_str());
+        }
+    }
     inputThread.join();
     WSACleanup();
 }

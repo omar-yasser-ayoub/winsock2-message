@@ -152,7 +152,7 @@ int main() {
                     removeClient = true;
                 }
                 // if there's a socket error, remove the socket
-                if (result == SOCKET_ERROR) {
+                else if (result == SOCKET_ERROR) {
                     fprintf(stderr, "recv failed: %d\n", WSAGetLastError());
                     removeClient = true;
                 }
