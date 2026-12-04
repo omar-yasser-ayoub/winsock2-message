@@ -217,12 +217,21 @@ void handlePacket(Client& sender, const std::string& line, std::vector<Client>& 
             return;
         }
 
-        target->writeQueue.push({
+        sender.writeQueue.push({
             "PRIV",
             sender.username,
             recipient,
             text
         });
+
+        if (&*target != &sender) {
+            target->writeQueue.push({
+                "PRIV",
+                sender.username,
+                recipient,
+                text
+            });
+        }
 
         return;
     }
