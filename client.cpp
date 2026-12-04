@@ -1,6 +1,7 @@
 #include <WinSock2.h>
 #include <WS2tcpip.h>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <minwindef.h>
 #include <sstream>
@@ -10,7 +11,21 @@
 #include <ws2ipdef.h>
 
 
-SOCKET g_clientSocket {};
+SOCKET g_clientSocket { INVALID_SOCKET };
+
+enum PacketType {
+    Message,
+    Register,
+
+};
+
+std::string packetTypeName(PacketType type) {
+    switch (type) {
+        case PacketType::Message: return "MSG";
+        case PacketType::Register: return "REG";
+    }
+    return "UNKNOWN";
+}
 
 // Initializes winsock with the provided version
 void initializeWinsock(int lobyte, int hibyte) {
@@ -62,9 +77,9 @@ void connectToServer(unsigned short int port, PCSTR ip) {
 
     // if the socket isn't created successfully, print an error and return
     if (_socket == INVALID_SOCKET) {
-        fprintf(stderr, "Error creating socket. \n");
-        WSACleanup();
-        exit(1);
+        fprintf(stderr, "Error creating socket, try again. \n");
+        closesocket(_socket);
+        return;
     }
 
     // create the server address using the port and IP
@@ -73,20 +88,67 @@ void connectToServer(unsigned short int port, PCSTR ip) {
         .sin_port = htons(port),
     };
 
-    InetPtonA(AF_INET, ip, &serverAddress.sin_addr);
+    if (InetPtonA(AF_INET, ip, &serverAddress.sin_addr) != 1) {
+        fprintf(stderr, "Invalid IP address.\n");
+        closesocket(_socket);
+        return;
+    }
 
     // establish the connection to the server
     int connectResult = connect(_socket, reinterpret_cast<sockaddr*>(&serverAddress), sizeof(serverAddress));
 
     // if the connection is unsuccessful, print an error and return
     if (connectResult == SOCKET_ERROR) {
-        fprintf(stderr, "Connection to server failed. \n");
-        WSACleanup();
-        exit(1);
+        fprintf(stderr, "Connection to server failed, try again. \n");
+        closesocket(_socket);
+        return;
     }
 
     g_clientSocket = _socket;
     printf("Connection successful!\n");
+}
+
+bool sendAll(SOCKET s, const char * data, int length) {
+    int total = 0;
+
+    while (total < length) {
+        int sendResult = send(s, data + total, length - total, 0);
+
+        if (sendResult == SOCKET_ERROR || sendResult == 0) {
+            fprintf(stderr, "Error while sending message. \n");
+            return false;
+        }
+
+        total += sendResult;
+    }
+
+    return true;
+}
+
+bool sendMessage(SOCKET s, const std::string& recipient, const std::string& message) {
+
+    std::string messagedata =  packetTypeName(PacketType::Message) + "|" + recipient + "|" + message + "\n";
+
+    bool sendResult = sendAll(s, messagedata.data(), messagedata.size());
+
+    if (sendResult == false) {
+        return false;
+    }
+
+    return true;
+}
+
+bool registerClient(SOCKET s, const std::string& username) {
+
+    std::string messagedatta =  packetTypeName(PacketType::Register)+ "|" + username + "\n";
+
+    bool sendResult = sendAll(s, messagedatta.data(), messagedatta.size());
+
+    if (sendResult == false) {
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -97,49 +159,122 @@ int main() {
     printf("Client launched successfully. \n");
 
     std::thread inputThread([]() {
-        std::string command;
-        while (true) {
-            std::getline(std::cin, command);
 
-            std::istringstream stream(command);
+        std::string line;
+        while (std::getline(std::cin, line)) {
 
+            if (line.empty()) {
+                   continue;
+            }
+
+            if (line[0] != '/') {
+                if (g_clientSocket == INVALID_SOCKET) {
+                    printf("Not connected.\n");
+                    continue;
+                }
+
+                if(!sendMessage(g_clientSocket, "-1", line)) {
+                    printf("Failed to send messsage.\n");
+                };
+                continue;
+            }
+
+            std::istringstream stream(line);
             std::string command;
+
             stream >> command;
             // if it starts with a /, its a command!
-            if (command[0] == '/') {
-                std::string arg1;
-                std::string arg2;
+            if (command == "/connect") {
+                std::string ip;
+                std::string portText;
 
-                stream >> arg1 >> arg2;
-
-                if (command == "/connect") {
-                    int tempport = std::stoi(arg2);
-                    if (tempport < 0 || tempport > 65535) {
-                        printf("Ports must be between 0 and 65535. \n");
-                        continue;
-                    }
-                    unsigned short port = static_cast<unsigned short>(tempport);
-
-                    connectToServer(port, arg1.c_str());
-
+                if (!(stream >> ip >> portText)) {
+                    printf("Usage: /connect <ip> <port>\n");
                     continue;
                 }
-                if (command == "/disconnect") {
-                    closesocket(g_clientSocket);
-                    g_clientSocket = INVALID_SOCKET;
-                    printf("Disconnected from server. \n");
+
+                int tempport {};
+
+                try {
+                    tempport = std::stoi(portText);
+                }
+                catch (...) {
+                    printf("Invalid port.\n");
                     continue;
                 }
-                if (command == "/register") {
-                    // do something with arg1
+
+                if (tempport < 0 || tempport > 65535) {
+                    printf("Ports must be between 0 and 65535. \n");
+                    continue;
                 }
-                else {
-                    printf("Unknown command, type /help to get a list of commands. \n");
+
+                unsigned short port = static_cast<unsigned short>(tempport);
+
+                connectToServer(port, ip.c_str());
+
+                continue;
+            }
+            else if (command == "/disconnect") {
+                if (g_clientSocket == INVALID_SOCKET) {
+                    printf("Not connected.\n");
+                    continue;
+                }
+                closesocket(g_clientSocket);
+                g_clientSocket = INVALID_SOCKET;
+                printf("Disconnected from server. \n");
+                continue;
+            }
+            else if (command == "/register") {
+
+                if (g_clientSocket == INVALID_SOCKET) {
+                    printf("Not connected.\n");
+                    continue;
+                }
+
+                std::string username;
+
+                if (!(stream >> username)) {
+                    printf("Usage: /register <username> \n");
+                    continue;
+                }
+
+                if(!registerClient(g_clientSocket, username)) {
+                    printf("Failed to register client. \n");
+                };
+            }
+            else if (command == "/msg") {
+
+                if (g_clientSocket == INVALID_SOCKET) {
+                    printf("Not connected.\n");
+                    continue;
+                }
+
+                std::string recipient;
+
+                if (!(stream >> recipient)) {
+                    printf("Usage: /msg <recipient> <message>\n");
+                    continue;
+                }
+
+                if (recipient.find('|') != std::string::npos) {
+                    printf("Recipient cannot contain '|'.\n");
+                    continue;
+                }
+
+                std::string text;
+                std::getline(stream >> std::ws, text);
+
+                if (text.empty()) {
+                    printf("Usage: /msg <recipient> <message>\n");
+                    continue;
+                }
+
+                if(!sendMessage(g_clientSocket, recipient, text)){
+                    printf("Failed to send message.\n");
                 }
             }
-            //else, its just a message
             else {
-                // do the message sending
+                printf("Unknown command, type /help to get a list of commands. \n");
             }
         }
     });
